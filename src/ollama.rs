@@ -67,11 +67,25 @@ pub fn exists(base: &str, model: &str) -> Result<bool> {
     }
 }
 
+/// `ollama pull muse-glimmer-1.5` lands as the :latest tag and `ollama pull
+/// muse-glimmer-1.5:30b` as :30b; they are the same build. Accept whichever exists.
+pub fn resolve_from(base: &str, from: &str) -> Result<String> {
+    if exists(base, from)? {
+        return Ok(from.to_string());
+    }
+    if from == DEFAULT_FROM {
+        for alt in ["muse-glimmer-1.5:latest", "muse-glimmer-1.5"] {
+            if exists(base, alt)? {
+                return Ok(alt.to_string());
+            }
+        }
+    }
+    bail!("Ollama does not have {from}. Pull it first:  ollama pull {from}")
+}
+
 /// Create (or replace) the derived model with a fixed context length.
 pub fn create_derived(base: &str, from: &str, context: u32) -> Result<()> {
-    if !exists(base, from)? {
-        bail!("Ollama does not have {from}. Pull it first:  ollama pull {from}");
-    }
+    let from = &resolve_from(base, from)?;
     let v = post(
         &format!("{base}/api/create"),
         json!({
