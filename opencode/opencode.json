@@ -1,35 +1,88 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "agents": {
+    "title": {
+      "model": "muse-inference/glimmer_1_5#low"
+    }
+  },
   "lsp": true,
   "model": "muse-inference/glimmer_1_5#high",
+  "plugins": [
+    "file:///Users/andrewlee/.local/share/uv/tools/muse-inference/lib/python3.13/site-packages/muse_inference/opencode/index.js"
+  ],
   "providers": {
     "muse-inference": {
-      "name": "Muse Inference",
-      "package": "@opencode/ai/providers/openai-compatible",
-      "settings": { "baseURL": "http://127.0.0.1:8344/v1", "apiKey": "muse-inference" },
       "models": {
         "glimmer_1_5": {
-          "name": "Muse Glimmer 1.5 (local)",
-          "limit": { "context": 65536, "output": 16384 },
           "capabilities": {
-            "input": ["text"], "output": ["text"], "tools": true,
-            "reasoning": { "supported": true, "effort": ["low", "medium", "high", "xhigh"] }
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ],
+            "reasoning": {
+              "effort": [
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ],
+              "supported": true
+            },
+            "tools": true
           },
-          "compatibility": { "maxTokensField": "max_tokens", "supportsPromptCacheKey": false },
-          "settings": { "reasoningEffort": "high" }
+          "compatibility": {
+            "maxTokensField": "max_tokens",
+            "supportsPromptCacheKey": false
+          },
+          "limit": {
+            "context": 65536,
+            "output": 16384
+          },
+          "name": "Muse Glimmer 1.5 (local)",
+          "settings": {
+            "reasoningEffort": "high"
+          }
         }
+      },
+      "name": "Muse Inference",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "apiKey": "muse-inference",
+        "baseURL": "http://127.0.0.1:8344/v1"
       }
     },
     "ollama": {
+      "models": {
+        "glimmer": {
+          "capabilities": {
+            "input": [
+              "text"
+            ],
+            "output": [
+              "text"
+            ],
+            "tools": true
+          },
+          "limit": {
+            "context": 65536,
+            "output": 16384
+          },
+          "name": "Muse Glimmer 1.5 (Ollama)"
+        },
+        "qwen3.5:2b": {
+          "name": "Qwen 3.5 2B (Ollama)"
+        },
+        "qwen3.8:27b": {
+          "name": "Qwen 3.8 27B (Ollama)"
+        }
+      },
       "name": "Ollama",
       "package": "@opencode/ai/providers/openai-compatible",
-      "settings": { "baseURL": "http://localhost:11434/v1" },
-      "models": {
-        "qwen3.8:27b": { "name": "Qwen 3.8 27B (Ollama)" },
-        "qwen3.5:2b":  { "name": "Qwen 3.5 2B (Ollama)" }
+      "settings": {
+        "baseURL": "http://localhost:11434/v1"
       }
     }
-  },
-  "agents": { "title": { "model": "muse-inference/glimmer_1_5#low" } },
-  "plugins": ["file:///Users/andrewlee/.local/share/uv/tools/muse-inference/lib/python3.13/site-packages/muse_inference/opencode/index.js"]
+  }
 }

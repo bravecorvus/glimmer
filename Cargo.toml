@@ -1,8 +1,8 @@
 [package]
 name = "glimmer"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Run Meta's Muse Glimmer 1.5 locally as a daemon (wraps muse-inference)"
+description = "Run Meta's Muse Glimmer 1.5 locally via muse-inference or Ollama, and benchmark the two"
 license = "MIT"
 
 [dependencies]
@@ -10,6 +10,9 @@ anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 dirs = "6"
 nix = { version = "0.29", features = ["signal", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+ureq = { version = "2", features = ["json"] }
 
 [profile.release]
 strip = true

@@ -63,7 +63,8 @@ which is the fastest way to find anything not listed here.
 
 | Task | Command |
 |---|---|
-| start the model server | `glimmer serve -d` (once per login) |
+| pick a backend (once) | `glimmer use ollama` or `glimmer use muse` |
+| start the model server | `glimmer serve` (add `-d` for muse to detach) |
 | is it up? | `glimmer status` |
 | stop it | `glimmer stop` |
 | switch to a Qwen model for a second opinion | `/models`, pick an Ollama entry. Ollama starts on demand |
@@ -72,7 +73,7 @@ which is the fastest way to find anything not listed here.
 A typical day:
 
 ```sh
-glimmer serve -d
+glimmer serve
 cd ~/Projects/something
 opencode -c            # pick up where you left off
 # ... work ...

@@ -1,24 +1,30 @@
 # glimmer
 
-A small Rust daemon for running Meta's **Muse Glimmer 1.5** (30B) locally on a
-Mac, and the OpenCode configuration that makes it the default coding model.
+A small Rust CLI for running Meta's **Muse Glimmer 1.5** (30B) locally on a Mac
+through either of two backends, plus the OpenCode configuration that makes it the
+default coding model, plus a benchmark that compares the backends on your machine.
 
-`glimmer` wraps Meta's `muse-inference` server. It adds the memory-safe flags for a
-32 GB Apple Silicon machine, a detached mode with a PID file and a log, and the
-`stop` / `status` / `logs` commands you need to manage a background server.
+| Backend | What it is | How glimmer drives it |
+|---|---|---|
+| `muse` | Meta's reference server, `muse-inference`, with its DFlash-2 draft and 4-bit KV cache | runs it as a child process: foreground, or detached with a PID file and log |
+| `ollama` | the Ollama service you probably already run, using Ollama's own Glimmer build and draft | creates a `glimmer` model with the right context length, loads it, pins it, unloads it |
 
 ```
-glimmer serve        # run the model server in the foreground (Ctrl+C stops it)
-glimmer serve -d     # run it detached in the background
-glimmer status       # is it running and answering?
-glimmer logs -f      # follow the detached server's log
-glimmer stop         # stop a detached server
+glimmer use ollama          # pick a backend; also points OpenCode's default model at it
+glimmer serve               # muse: foreground. ollama: load + pin the model
+glimmer serve -d            # muse: detached in the background
+glimmer status              # both backends: running? loaded? reachable?
+glimmer stop                # muse: stop the server. ollama: unload the model
+glimmer logs -f             # follow the detached muse server's log
+glimmer bench               # measure the current backend; --report compares saved runs
+bench/run-all.sh            # measure every installed backend in turn and print the comparison
 ```
 
-Once the server is up, run `opencode` in any project. It talks to Glimmer by default.
+Once a backend is serving, run `opencode` in any project. It talks to Glimmer by default.
 
 Coming from Claude Code? [OPENCODE.md](OPENCODE.md) maps the Claude Code
 commands and shortcuts you already use to their OpenCode equivalents.
+Measured numbers for the two backends are in [BENCHMARKS.md](BENCHMARKS.md).
 
 ---
 
@@ -27,15 +33,26 @@ commands and shortcuts you already use to their OpenCode equivalents.
 | What | Why | Install |
 |---|---|---|
 | Apple Silicon Mac, 32 GB+ unified memory, macOS 26.2+ | Meta's hardware target for the 4-bit model | |
-| `uv` | installs Python tools in isolated environments | `brew install uv` |
-| `muse-inference` | Meta's inference server for Muse models | see below |
-| the Glimmer 1.5 model (~19 GB) | the weights, in Meta's ExecuTorch format | see below |
 | OpenCode 2.x | the coding agent | `brew install anomalyco/tap/opencode-v2` |
+| **ollama backend:** Ollama 0.40.25+ and the model (~19 GB) | | `brew install ollama && brew services start ollama`, then `ollama pull muse-glimmer-1.5` |
+| **muse backend:** `uv`, `muse-inference`, and the model (~19 GB) in Meta's format | | see below |
 | Rust toolchain | to build this tool | see [Rust setup](#rust-setup) |
 
-Install the server and pull the model:
+You need only one backend. Ollama is the simpler install; muse-inference is
+Meta's reference engine. Each has its own 19 GB copy of the weights, in different
+formats, so having both costs 38 GB of disk.
+
+**Which to pick:** for OpenCode, muse-inference. Generation speed is the same
+on both, but muse-inference reuses the processed prompt between turns and, on
+this model, Ollama does not. In an agent session that resends a growing context
+every turn, that is the difference between a one-second and a one-minute wait
+before each step. Numbers in [BENCHMARKS.md](BENCHMARKS.md). Ollama remains
+fine for one-off questions and for running the other local models.
+
+For the muse backend, install the server and pull the model:
 
 ```sh
+brew install uv
 uv tool install muse-inference --python 3.13 --prerelease allow
 muse-inference pull glimmer_1_5
 ```
@@ -116,7 +133,20 @@ To uninstall: `cargo uninstall glimmer`.
 
 ## Usage
 
-### `glimmer serve`
+### Choosing a backend: `glimmer use`
+
+```sh
+glimmer use ollama
+glimmer use muse
+```
+
+This saves the default backend (in `~/Library/Application Support/glimmer/backend`)
+and rewrites the `model` key in `~/.config/opencode/opencode.json` so OpenCode opens
+on that backend's Glimmer. Pass `--no-opencode` to leave the OpenCode config alone.
+`--backend` on any command, or `GLIMMER_BACKEND=ollama` in the environment,
+overrides the saved choice for one invocation.
+
+### `glimmer serve` (muse)
 
 Starts `muse-inference serve` in the foreground, attached to your terminal.
 Ctrl+C stops it. The default flags are:
@@ -137,7 +167,7 @@ glimmer serve --context 131072
 glimmer serve -- --no-dflash          # disable speculative decoding
 ```
 
-### `glimmer serve -d`
+### `glimmer serve -d` (muse)
 
 Same server, detached:
 
@@ -146,33 +176,60 @@ Same server, detached:
 - stdout and stderr go to `~/Library/Application Support/glimmer/glimmer.log`;
 - the PID is written to `~/Library/Application Support/glimmer/glimmer.pid`;
 - `glimmer` waits (up to `--wait` seconds, default 300) until the server answers
-  `/v1/models`, then returns. Model load takes roughly 20 to 40 seconds on an M2 Max.
-  Pass `--wait 0` to return immediately.
+  `/v1/models`, then prints the load time and returns. Pass `--wait 0` to return
+  immediately.
 
 `glimmer serve` refuses to start if a detached server is already running or if
 something else is listening on the port. There is one PID file per user, so
-`glimmer` manages one detached server at a time.
+`glimmer` manages one detached muse server at a time.
+
+### `glimmer serve` (ollama)
+
+Ollama itself is already a background service, so there is nothing to start.
+Instead glimmer:
+
+1. checks the service is answering on port 11434;
+2. creates a model named `glimmer` from `muse-glimmer-1.5:30b` with
+   `num_ctx` set to `--context` (64K), if it does not exist yet. Ollama's own
+   default context is small and cannot be set through the OpenAI-compatible API
+   OpenCode uses, so baking it into a derived model is the reliable way;
+3. loads `glimmer` and pins it in memory (`keep_alive -1`) until `glimmer stop`.
+
+`--from muse-glimmer-1.5:30b-nvfp4 --recreate` rebuilds the derived model on the
+MLX build instead of the GGUF one. `-d` is accepted and ignored for this backend.
 
 ### `glimmer stop`
 
-Stops a detached server. It signals the whole process group, so both the Python
-server and the native worker that holds the model weights go away. It escalates
-SIGINT (muse-inference's own clean shutdown, same as Ctrl+C), then SIGTERM, then
-SIGKILL, waiting between each.
+muse: stops the detached server. It signals the whole process group, so both the
+Python server and the native worker that holds the model weights go away. It
+escalates SIGINT (muse-inference's own clean shutdown, same as Ctrl+C), then
+SIGTERM, then SIGKILL, waiting between each.
 
-A server you started by hand with `muse-inference serve` is not managed by
-`glimmer stop`. Stop it with Ctrl+C in its terminal.
+ollama: unloads every Glimmer model from Ollama, freeing the memory. The service
+keeps running.
+
+`glimmer stop --all` does both.
 
 ### `glimmer status`
 
-Reports whether a detached server is recorded, whether the port answers
-(`--port`, default 8344), and which model IDs the server lists. Exit code is 0 when ready, 1 when nothing is
-listening, 2 when the port is open but not answering yet.
+Shows the default backend, the model OpenCode currently defaults to, and a
+section per backend: muse (PID file, port, model list) and ollama (version,
+whether the `glimmer` model exists, what is loaded and with which context).
+It warns if Glimmer is loaded in both at once, which is about 34 GB.
+Exit code is 0 when the default backend is ready.
 
 ### `glimmer logs [-f] [-n N]`
 
-Prints the last N lines (default 50) of the detached server's log; `-f` keeps
-following it.
+Prints the last N lines (default 50) of the detached muse server's log; `-f`
+keeps following it. Ollama's logs are Ollama's own
+(`~/.ollama/logs/server.log` or `brew services` output).
+
+### `glimmer bench`
+
+Measures one backend with a fixed workload and saves the result as JSON under
+`~/Library/Application Support/glimmer/bench/`. `glimmer bench --report` prints
+the latest result of each backend side by side. See [BENCHMARKS.md](BENCHMARKS.md)
+for what is measured, how, and the numbers from this machine.
 
 ---
 
@@ -201,7 +258,9 @@ cp opencode/opencode.json ~/.config/opencode/opencode.json
 
   // The default model for every new OpenCode session, in provider/model#variant
   // form. This line is what makes OpenCode open on Glimmer instead of, say,
-  // ollama/qwen3.8:27b. "#high" picks the starting reasoning effort.
+  // ollama/qwen3.8:27b. `glimmer use muse` sets it to the line below;
+  // `glimmer use ollama` sets it to "ollama/glimmer". "#high" picks the
+  // starting reasoning effort.
   "model": "muse-inference/glimmer_1_5#high",
 
   "providers": {
@@ -223,12 +282,19 @@ cp opencode/opencode.json ~/.config/opencode/opencode.json
         }
       }
     },
-    // Other local models through Ollama, selectable with /models.
+    // Ollama: Glimmer through the ollama backend, plus other local models,
+    // all selectable with /models. `glimmer` is the derived model that
+    // `glimmer serve --backend ollama` creates with a 64K context.
     "ollama": {
       "name": "Ollama",
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": { "baseURL": "http://localhost:11434/v1" },
       "models": {
+        "glimmer": {
+          "name": "Muse Glimmer 1.5 (Ollama)",
+          "limit": { "context": 65536, "output": 16384 },
+          "capabilities": { "input": ["text"], "output": ["text"], "tools": true }
+        },
         "qwen3.8:27b": { "name": "Qwen 3.8 27B (Ollama)" },
         "qwen3.5:2b":  { "name": "Qwen 3.5 2B (Ollama)" }
       }
@@ -246,8 +312,9 @@ cp opencode/opencode.json ~/.config/opencode/opencode.json
 
 Key points:
 
-- **`model`** is the default. Change it to `ollama/qwen3.8:27b` to open on Qwen
-  instead, or switch per session with `/models` inside OpenCode.
+- **`model`** is the default. `glimmer use <backend>` rewrites it. Edit it by
+  hand to open on something else, such as `ollama/qwen3.8:27b`, or switch per
+  session with `/models` inside OpenCode.
 - **`providers.muse-inference`** describes Glimmer to OpenCode: an
   OpenAI-compatible endpoint on port 8344, 64K context, tool calling on, four
   reasoning-effort variants. The `limit.context` value should match the
@@ -265,7 +332,8 @@ Key points:
 ### Day-to-day workflow
 
 ```sh
-glimmer serve -d         # once, after login; loads the model (~20-40 s)
+glimmer use ollama       # once; or `glimmer use muse`
+glimmer serve            # loads the model (~20-40 s); add -d for muse
 cd ~/Projects/whatever
 opencode                 # new session on Glimmer
 opencode -c              # continue the last session in this directory
@@ -296,8 +364,12 @@ Inside OpenCode: `Ctrl+X` then `L` (or `/sessions`) lists past sessions,
 
 ## Troubleshooting
 
-- **`opencode` says it cannot connect**: no server is running. `glimmer status`,
-  then `glimmer serve -d`.
+- **`opencode` says it cannot connect**: nothing is serving the backend OpenCode
+  points at. `glimmer status` shows which backend OpenCode expects and what is up;
+  then `glimmer serve` (or `glimmer use <backend>` if they disagree).
+- **Ollama answers but replies are truncated or forget the start of the file**:
+  OpenCode is using a raw `muse-glimmer-1.5` tag with Ollama's small default
+  context. Use the derived `ollama/glimmer` model (`glimmer use ollama` sets it).
 - **`glimmer serve` refuses: port in use**: something else is on 8344. Stop it,
   or `glimmer serve --port <n>` and change `baseURL` in the OpenCode config to
   match. Note that muse-inference's own default is 8000, so a server started by
@@ -314,10 +386,17 @@ Inside OpenCode: `Ctrl+X` then `L` (or `/sessions`) lists past sessions,
 
 ```
 Cargo.toml
-src/main.rs             the daemon
+src/main.rs             CLI, backend selection
+src/muse.rs             muse-inference backend (child process, PID file, log)
+src/ollama.rs           Ollama backend (derived model, load, unload)
+src/opencode.rs         rewrites OpenCode's default model on `glimmer use`
+src/bench.rs            the benchmark
+src/paths.rs            state directory
 opencode/opencode.json  the OpenCode config described above
 README.md               this file
 OPENCODE.md             Claude Code to OpenCode command cheat sheet
+BENCHMARKS.md           methodology and measured results
+bench/run-all.sh        runs the benchmark on every installed backend, one at a time
 ```
 
 ## License
