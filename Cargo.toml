@@ -1,0 +1,16 @@
+[package]
+name = "glimmer"
+version = "0.1.0"
+edition = "2021"
+description = "Run Meta's Muse Glimmer 1.5 locally as a daemon (wraps muse-inference)"
+license = "MIT"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+dirs = "6"
+nix = { version = "0.29", features = ["signal", "process"] }
+
+[profile.release]
+strip = true
+lto = true
