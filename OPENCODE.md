@@ -17,7 +17,7 @@ which is the fastest way to find anything not listed here.
 | `claude --resume <id>` | `opencode -s <id>` | `opencode session list` prints ids |
 | fork a session | `opencode -c --fork` or `opencode -s <id> --fork` | branch off without touching the original |
 | `claude -p "prompt"` (non-interactive) | `opencode run "prompt"` | add `-c` to run it against the last session |
-| `claude --model ...` | `opencode -m muse-inference/glimmer_1_5` | provider/model form; `#high` suffix picks a reasoning variant |
+| `claude --model ...` | `opencode -m muse-inference/glimmer_1_5` | provider/model form; `#medium` suffix picks a reasoning variant |
 | | `opencode mini` | a minimal single-pane interface instead of the full TUI |
 
 ## Naming and organizing sessions

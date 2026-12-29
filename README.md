@@ -155,7 +155,7 @@ Ctrl+C stops it. The default flags are:
 |---|---|---|
 | `--concurrency` | `1` | muse-inference prepares 4 sessions by default; each costs memory |
 | `--kv-storage` | `q4_gs32_zpf16` | 4-bit KV cache; the default on Mac is unquantized and will not fit a long context in 32 GB |
-| `--context` | `65536` | the model allows 1M, but 64K leaves headroom and no OpenCode session gets near it |
+| `--context` | `131072` | the model allows 1M; 128K fits in 32 GB with the 4-bit KV cache and keeps OpenCode from compacting mid-task. Ollama's derived model is capped at 64K |
 | `--host` | `127.0.0.1` | |
 | `--port` | `8344` | what the OpenCode config expects. Not 8000, so it never collides with a stray Python web server |
 
@@ -218,6 +218,24 @@ whether the `glimmer` model exists, what is loaded and with which context).
 It warns if Glimmer is loaded in both at once, which is about 34 GB.
 Exit code is 0 when the default backend is ready.
 
+#### Is it actually computing?
+
+`glimmer status` prints a `gpu busy:` line read from IOKit. Above ~50 % while
+OpenCode shows a spinner means a request is being processed; the servers only
+log a request after it finishes, so this is the live signal. If OpenCode has
+been "thinking" for minutes with the GPU idle, the client is stuck, not the
+model. To watch it:
+
+```sh
+while true; glimmer status | grep gpu; sleep 2; end     # fish
+```
+
+Also check `glimmer logs -f`: one `POST /v1/chat/completions` line per
+finished request. Many requests per minute with no file changes means the
+agent is looping (usually reading files, compacting, and re-reading them; see
+Troubleshooting).
+
+
 ### `glimmer logs [-f] [-n N]`
 
 Prints the last N lines (default 50) of the detached muse server's log; `-f`
@@ -259,9 +277,10 @@ cp opencode/opencode.json ~/.config/opencode/opencode.json
   // The default model for every new OpenCode session, in provider/model#variant
   // form. This line is what makes OpenCode open on Glimmer instead of, say,
   // ollama/qwen3.8:27b. `glimmer use muse` sets it to the line below;
-  // `glimmer use ollama` sets it to "ollama/glimmer". "#high" picks the
-  // starting reasoning effort.
-  "model": "muse-inference/glimmer_1_5#high",
+  // `glimmer use ollama` sets it to "ollama/glimmer". "#medium" picks the
+  // starting reasoning effort (high spends a long thinking block on every
+  // tool call; use Ctrl+T to raise it for a planning question).
+  "model": "muse-inference/glimmer_1_5#medium",
 
   "providers": {
     // Glimmer, served by `glimmer serve` on port 8344.
@@ -272,13 +291,15 @@ cp opencode/opencode.json ~/.config/opencode/opencode.json
       "models": {
         "glimmer_1_5": {
           "name": "Muse Glimmer 1.5 (local)",
-          "limit": { "context": 65536, "output": 16384 },
+          // context must match `glimmer serve --context`; OpenCode compacts at
+          // context - output, so output stays small (8K is plenty for a reply).
+          "limit": { "context": 131072, "output": 8192 },
           "capabilities": {
             "input": ["text"], "output": ["text"], "tools": true,
             "reasoning": { "supported": true, "effort": ["low", "medium", "high", "xhigh"] }
           },
           "compatibility": { "maxTokensField": "max_tokens", "supportsPromptCacheKey": false },
-          "settings": { "reasoningEffort": "high" }
+          "settings": { "reasoningEffort": "medium" }
         }
       }
     },
@@ -292,7 +313,7 @@ cp opencode/opencode.json ~/.config/opencode/opencode.json
       "models": {
         "glimmer": {
           "name": "Muse Glimmer 1.5 (Ollama)",
-          "limit": { "context": 65536, "output": 16384 },
+          "limit": { "context": 65536, "output": 8192 },
           "capabilities": { "input": ["text"], "output": ["text"], "tools": true }
         },
         "qwen3.8:27b": { "name": "Qwen 3.8 27B (Ollama)" },
@@ -316,12 +337,14 @@ Key points:
   hand to open on something else, such as `ollama/qwen3.8:27b`, or switch per
   session with `/models` inside OpenCode.
 - **`providers.muse-inference`** describes Glimmer to OpenCode: an
-  OpenAI-compatible endpoint on port 8344, 64K context, tool calling on, four
-  reasoning-effort variants. The `limit.context` value should match the
-  `--context` you serve with.
-- **`#high`** on the model name sets the starting reasoning effort. Inside
+  OpenAI-compatible endpoint on port 8344, 128K context, tool calling on, four
+  reasoning-effort variants. `glimmer use muse --context N` keeps
+  `limit.context` in step with the `--context` you serve with.
+- **`#medium`** on the model name sets the starting reasoning effort. Inside
   OpenCode, `Ctrl+T` cycles low, medium, high, xhigh. Lower effort means fewer
-  thinking tokens and faster turns; Meta's published benchmarks use xhigh.
+  thinking tokens and faster turns; medium is the right default for editing,
+  high for the planning question at the start of a task. Meta's published
+  benchmarks use xhigh.
 - **`plugins`** points at the plugin inside the muse-inference install. The path
   changes if you reinstall muse-inference with a different Python version; update
   it then.
@@ -363,6 +386,21 @@ Inside OpenCode: `Ctrl+X` then `L` (or `/sessions`) lists past sessions,
   `--context`.
 
 ## Troubleshooting
+
+**OpenCode loops: reads files, compacts, re-reads them, never writes.** The
+session is near the context limit. OpenCode compacts when the context reaches
+`limit.context - limit.output` (128K - 8K = ~120K tokens with the defaults
+here; it was 48K with the original 64K/16K settings), the
+summary drops the file contents, and the model re-reads them to "confirm",
+which fills the context again. Signs: `gpu busy` stays near 100 %, request
+lines keep appearing in `glimmer logs -f`, no files change for 10+ minutes.
+Fixes, in order of effect: narrow the task (one file per prompt, tell it to
+write before reading more); put an `AGENTS.md` in the project with the layout,
+test commands and conventions so the model reads one file instead of fifty;
+and make sure you are on the 128K defaults (`glimmer use muse` rewrites the
+OpenCode limits; `glimmer serve -d` serves 128K). Already on: the prefix cache
+(8 entries, a checkpoint every turn) and DFlash2 speculative decoding, both
+muse-inference defaults, visible in `glimmer logs`.
 
 - **`opencode` says it cannot connect**: nothing is serving the backend OpenCode
   points at. `glimmer status` shows which backend OpenCode expects and what is up;

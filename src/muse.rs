@@ -27,8 +27,10 @@ pub struct MuseArgs {
     #[arg(long, default_value = "q4_gs32_zpf16")]
     pub kv_storage: String,
 
-    /// Tokens per conversation (both backends). Lower values use less memory.
-    #[arg(long, default_value_t = 65536)]
+    /// Tokens per conversation. 128K fits in 32 GB with the 4-bit KV cache and keeps
+    /// OpenCode from compacting mid-task; lower it if the Mac starts swapping.
+    /// Ollama's derived model is capped at 64K (its KV cache is not quantized).
+    #[arg(long, default_value_t = 131072)]
     pub context: u32,
 
     /// muse-inference: listening address.

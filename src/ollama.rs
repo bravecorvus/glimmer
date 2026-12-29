@@ -83,8 +83,12 @@ pub fn resolve_from(base: &str, from: &str) -> Result<String> {
     bail!("Ollama does not have {from}. Pull it first:  ollama pull {from}")
 }
 
-/// Create (or replace) the derived model with a fixed context length.
+/// Ollama keeps its KV cache unquantized on Mac; 64K is as far as 32 GB goes.
+pub const MAX_CONTEXT: u32 = 65536;
+
+/// Create (or replace) the derived model with a fixed context length (capped at `MAX_CONTEXT`).
 pub fn create_derived(base: &str, from: &str, context: u32) -> Result<()> {
+    let context = context.min(MAX_CONTEXT);
     let from = &resolve_from(base, from)?;
     let v = post(
         &format!("{base}/api/create"),

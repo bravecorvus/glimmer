@@ -6,7 +6,7 @@
     }
   },
   "lsp": true,
-  "model": "muse-inference/glimmer_1_5#high",
+  "model": "muse-inference/glimmer_1_5#medium",
   "plugins": [
     "file:///Users/andrewlee/.local/share/uv/tools/muse-inference/lib/python3.13/site-packages/muse_inference/opencode/index.js"
   ],
@@ -37,12 +37,12 @@
             "supportsPromptCacheKey": false
           },
           "limit": {
-            "context": 65536,
-            "output": 16384
+            "context": 131072,
+            "output": 8192
           },
           "name": "Muse Glimmer 1.5 (local)",
           "settings": {
-            "reasoningEffort": "high"
+            "reasoningEffort": "medium"
           }
         }
       },
@@ -67,7 +67,7 @@
           },
           "limit": {
             "context": 65536,
-            "output": 16384
+            "output": 8192
           },
           "name": "Muse Glimmer 1.5 (Ollama)"
         },
