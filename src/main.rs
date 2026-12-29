@@ -133,8 +133,8 @@ struct UseArgs {
     #[arg(value_enum)]
     backend: Backend,
 
-    /// Context length to record in the OpenCode model entry.
-    #[arg(long, default_value_t = 65536)]
+    /// Context length to record in the OpenCode model entry (match `glimmer serve --context`).
+    #[arg(long, default_value_t = 131072)]
     context: u32,
 
     /// Only save the glimmer default; leave the OpenCode config alone.
@@ -176,12 +176,34 @@ fn stop(a: StopArgs) -> Result<ExitCode> {
     }
 }
 
+/// Apple GPU utilisation from IOKit, no sudo needed. The only cheap way to see
+/// whether the model is actually generating right now: the servers log a request
+/// only once it has finished.
+fn gpu_utilization() -> Option<u32> {
+    let out = std::process::Command::new("ioreg")
+        .args(["-r", "-d", "1", "-c", "IOAccelerator"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let key = "\"Device Utilization %\"=";
+    let rest = &text[text.find(key)? + key.len()..];
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
 fn status(a: StatusArgs) -> Result<ExitCode> {
     let default = resolve_backend(None)?;
     println!("default backend: {}", default.name());
     match opencode::current_default() {
         Some(m) => println!("opencode model:  {m}"),
         None => println!("opencode model:  (no ~/.config/opencode/opencode.json found)"),
+    }
+    match gpu_utilization() {
+        Some(pct) => println!(
+            "gpu busy:        {pct}%{}",
+            if pct >= 50 { "  (a request is being processed)" } else { "  (idle)" }
+        ),
+        None => println!("gpu busy:        unknown"),
     }
     println!();
     let muse_ok = muse::status(&a.host, a.port)?;

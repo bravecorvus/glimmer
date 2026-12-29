@@ -188,6 +188,56 @@ Sources on the cache behaviour:
 [Apple coreai-models issue: Glimmer re-reads the whole prompt on most agent turns](https://github.com/apple/coreai-models/issues/664),
 [Glimmer 1.5's chat template invalidates your prompt cache at midnight](https://doug.sh/posts/glimmer-prompt-cache-midnight/).
 
+### MacBook Pro, Apple M4 Max, 128 GB
+
+Effort low, 3 runs, 256 tokens, 64K context. muse-inference 0.1.0rc7; Ollama
+0.40.25 (GGUF build; the MLX NVFP4 build was not pulled). No swap at any point.
+Run 2026-12-24 with `bench/run-all.sh`.
+
+| | muse-inference | Ollama, GGUF + bundled draft |
+|---|---|---|
+| short: decode tok/s (median) | 73.0 | 88.8 |
+| short: ttft s (median, cold) | 0.48 | 0.52 |
+| long: prompt tokens | 6010 | 6010 |
+| long: prefill tok/s (cold) | 191 | 258 |
+| long: ttft s (cold) | 31.6 | 23.3 |
+| long: answer correct | yes | yes |
+| **long: ttft s (cached, identical prompt)** | **1.17** | **22.6** |
+| tools: valid call | yes, 4.8 s | yes, 3.6 s |
+
+#### M4 Max 128 GB vs M2 Max 32 GB
+
+| | M2 Max | M4 Max | ratio |
+|---|---|---|---|
+| muse decode tok/s | 42.1 | 73.0 | 1.7x |
+| Ollama decode tok/s | 44.5 | 88.8 | 2.0x |
+| muse prefill tok/s | 168 | 191 | 1.1x |
+| Ollama prefill tok/s | 192 | 258 | 1.3x |
+| muse cached ttft | 0.20 s | 1.17 s | |
+| Ollama cached ttft | 32.0 s | 22.6 s | |
+
+What changed and what did not:
+
+- **Generation scaled well**: 1.7x to 2x, more than the memory-bandwidth
+  ratio of the two chips (546 vs 400 GB/s), because the draft model's
+  acceptance rate benefits from the extra compute too.
+- **Prompt processing barely moved**: 1.1x to 1.3x. Prefill is compute-bound
+  and the M4 Max GPU is only modestly faster than the M2 Max's at matrix math.
+  A 6K-token first turn still costs 23 to 32 seconds. The large prefill gains
+  arrive with the M5 generation's GPU neural accelerators, not with M4.
+- **On M4, Ollama is the faster raw engine**: 22% on decode, 35% on prefill.
+  On M2 the two were even. muse-inference's Metal kernels do not seem to take
+  advantage of the newer GPU as well as llama.cpp's do.
+- **The cache result holds exactly**: Ollama re-reads the full prompt on the
+  repeat (22.6 s vs 23.3 s cold) on this machine too. muse-inference serves it
+  from cache in about a second. For OpenCode, that still makes muse-inference
+  the faster backend per session despite Ollama's better per-token numbers:
+  after the first turn, Ollama pays 20+ seconds of prompt reading on every
+  tool call, muse-inference about one.
+- 128 GB of memory changed nothing in these numbers. It removed swap, which
+  the 32 GB machine was using, and would allow a bigger context or the
+  unquantized KV cache (not measured here).
+
 ### Add your machine
 
 Run `bench/run-all.sh`, paste the table `glimmer bench --report` prints into a
